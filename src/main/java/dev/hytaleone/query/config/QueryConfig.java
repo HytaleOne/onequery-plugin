@@ -36,6 +36,8 @@ public class QueryConfig {
     public static final BuilderCodec<QueryConfig> CODEC = BuilderCodec.builder(QueryConfig.class, QueryConfig::new)
             .addField(new KeyedCodec<>("Enabled", Codec.BOOLEAN),
                     (o, v) -> o.enabled = v, o -> o.enabled)
+            .addField(new KeyedCodec<>("QueryPort", Codec.INTEGER),
+                    (o, v) -> o.queryPort = v, o -> o.queryPort)
             .addField(new KeyedCodec<>("LegacyProtocolEnabled", Codec.BOOLEAN),
                     (o, v) -> o.legacyProtocolEnabled = v, o -> o.legacyProtocolEnabled)
             .addField(new KeyedCodec<>("ServerList", ServerListConfig.CODEC),
@@ -53,6 +55,7 @@ public class QueryConfig {
             .build();
 
     private boolean enabled = true;
+    private int queryPort;
     private boolean legacyProtocolEnabled = true;
     private ServerListConfig serverList = new ServerListConfig();
     private AuthConfig authentication = new AuthConfig();
@@ -68,6 +71,10 @@ public class QueryConfig {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public int getQueryPort() {
+        return queryPort;
     }
 
     public boolean isLegacyProtocolEnabled() {

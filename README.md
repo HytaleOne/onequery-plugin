@@ -1,33 +1,23 @@
 # OneQuery - Hytale Server Query Plugin
 
-A lightweight UDP query protocol plugin for Hytale servers. Query your server status without the overhead of HTTP.
+OneQuery reports Hytale player counts, capacity and game version to [HytaleONE](https://hytale.one/). It also supports direct UDP queries and Redis networks.
 
-## Features
+## Install or upgrade
 
-- **UDP Protocol** - Same port as game server, no extra ports to manage
-- **Zero Dependencies** - Works standalone with no external plugins
-- **Secure** - Challenge-response authentication prevents amplification attacks``
-- **Network Mode** - Aggregate player counts across multiple servers using Redis
-- **Access Control** - Token-based authentication for protected endpoints
-- **Server List Integration** - Automatic registration with [hytale.one](https://hytale.one/)
-
-## Installation
-
-1. Download the latest release from [Releases](../../releases)
-2. Place `onequery-x.x.x.jar` in your server's `plugins` directory
-3. Restart the server
-
-## Quick Start
-
-The plugin works out of the box with sensible defaults. For most single-server setups, no configuration is needed.
+1. Stop the server and replace the old OneQuery JAR in `mods/` with the [release](../../releases) for your Hytale version. Keep the existing configuration and server ID.
+2. Restart. On Hytale 0.8.1 with Quiche, allow outbound HTTPS to `hytale.one`. No extra inbound port is required for HytaleONE.
+3. Look for the registration message. HytaleONE verifies the game port separately. The public IPv4 address used for HTTPS must match the game endpoint.
 
 ## Configuration
 
-Configuration file: `plugins/OneQuery/config.json`
+Edit `mods/HytaleOne_OneQuery/config.json` and restart. Keep `ServerList.ServerId` private. Setting `ServerList.Enabled` to `false` disables registration and reports. Quiche reports require public Basic access. Counts are refreshed every three minutes without player names or IDs.
+
+For third-party UDP tools on Quiche, set `QueryPort` to a free UDP port, forward it, and give that port to the tool. Keep the game port for joining. Legacy Netty still uses the game port.
 
 ```json
 {
   "Enabled": true,
+  "QueryPort": 0,
   "LegacyProtocolEnabled": true
 }
 ```
@@ -37,6 +27,7 @@ Configuration file: `plugins/OneQuery/config.json`
 | Option | Default | Description |
 |--------|---------|-------------|
 | `Enabled` | `true` | Enable or disable the query protocol |
+| `QueryPort` | `0` | Optional Quiche UDP port. Zero disables direct queries. |
 | `LegacyProtocolEnabled` | `true` | Support V1 protocol for older clients |
 
 ## Network Mode
@@ -323,8 +314,7 @@ All fields are optional. When not set, actual server values are used.
     }
   },
   "ServerList": {
-    "Enabled": true,
-    "ServerId": "hytaleone_abc123"
+    "Enabled": true
   }
 }
 ```
@@ -362,8 +352,7 @@ Register your server on [hytale.one](https://hytale.one/) to make it discoverabl
 ```json
 {
   "ServerList": {
-    "Enabled": true,
-    "ServerId": "your-server-id"
+    "Enabled": true
   }
 }
 ```
@@ -371,7 +360,7 @@ Register your server on [hytale.one](https://hytale.one/) to make it discoverabl
 | Option | Default | Description |
 |--------|---------|-------------|
 | `ServerList.Enabled` | `true` | Enable server list registration |
-| `ServerList.ServerId` | `null` | Your server ID (assigned by hytale.one) |
+| `ServerList.ServerId` | `null` | Generated on first use. Keep it private and preserve it when upgrading |
 
 ## License
 
