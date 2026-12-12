@@ -5,7 +5,6 @@ import com.hypixel.hytale.server.core.HytaleServer;
 import com.hypixel.hytale.server.core.event.events.player.PlayerConnectEvent;
 import com.hypixel.hytale.server.core.event.events.player.PlayerDisconnectEvent;
 import com.hypixel.hytale.server.core.io.ServerManager;
-import com.hypixel.hytale.server.core.io.netty.NettyUtil;
 import com.hypixel.hytale.server.core.plugin.JavaPlugin;
 import com.hypixel.hytale.server.core.plugin.JavaPluginInit;
 import com.hypixel.hytale.server.core.util.Config;
@@ -21,23 +20,24 @@ import dev.hytaleone.query.config.ServerInfoConfig;
 import dev.hytaleone.query.protocol.ServerDataProvider;
 import dev.hytaleone.query.network.NetworkModule;
 import dev.hytaleone.query.network.PlayerEventListener;
-import io.netty.channel.Channel;
-import io.netty.channel.ChannelPipeline;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.nio.file.Path;
-import java.util.UUID;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 public class OneQueryPlugin extends JavaPlugin {
 
-    private static final String HANDLER_NAME = "hytaleone-query";
     private static final String CONFIG_NAME = "config";
 
     private final Config<QueryConfig> configWrapper = withConfig(CONFIG_NAME, QueryConfig.CODEC);
 
-    private QueryHandler queryHandler;
+    private ScheduledFuture<?> pendingBind;
+    private boolean stopped;
+    private QueryListeners listeners;
+    private ServerListRegistration registration;
     private QueryConfig config;
     private ChallengeTokenGenerator challengeTokenGenerator;
     private TokenValidator tokenValidator;
@@ -79,81 +79,86 @@ public class OneQueryPlugin extends JavaPlugin {
             return;
         }
 
-        ServerManager.get().waitForBindComplete();
         startNetworkModule();
+        enableQueries(0);
+    }
 
-        this.queryHandler = new QueryHandler(
+    private synchronized void enableQueries(int attempt) {
+        if (stopped) {
+            return;
+        }
+        if (ServerManager.get().getListeners().isEmpty()) {
+            if (attempt < 100) {
+                pendingBind = HytaleServer.get().getTaskScheduler().schedule(
+                        () -> enableQueries(attempt + 1), 200, TimeUnit.MILLISECONDS);
+            } else {
+                getLogger().at(Level.SEVERE).log("No game listener bound after 20 seconds. OneQuery is unavailable.");
+                stopNetworkModule();
+            }
+            return;
+        }
+
+        listeners = new QueryListeners(new QueryHandler(
                 getLogger(),
                 challengeTokenGenerator,
                 tokenValidator,
                 networkModule,
                 config.isLegacyProtocolEnabled()
-        );
+        ));
 
         int registered = 0;
+        boolean quiche = false;
         for (ServerListener listener : ServerManager.get().getListeners()) {
-            Channel channel = getListenerChannel(listener);
-            if (channel == null) {
-                getLogger().at(Level.WARNING).log("Cannot register query handler on non-Netty listener %s", listener.localAddress());
-                continue;
-            }
-
+            quiche |= !QueryListeners.isShared(listener);
             try {
-                ChannelPipeline pipeline = channel.pipeline();
-                pipeline.addFirst(HANDLER_NAME, queryHandler);
+                if (!listeners.attach(listener, config.getQueryPort())) {
+                    continue;
+                }
                 registered++;
-                getLogger().at(Level.FINE).log("Registered query handler on %s", channel.localAddress());
-            } catch (Exception e) {
-                getLogger().at(Level.WARNING).withCause(e).log(
-                        "Failed to register query handler on %s", channel.localAddress());
+                if (!QueryListeners.isShared(listener)) {
+                    getLogger().at(Level.INFO).log("OneQuery for %s listening on UDP port %d. Forward this port for external queries.",
+                            listener.localAddress(), config.getQueryPort());
+                }
+            } catch (RuntimeException e) {
+                getLogger().at(Level.WARNING).withCause(e).log("Failed to enable OneQuery for %s", listener.localAddress());
             }
         }
 
-        getLogger().at(Level.INFO).log("ONEQUERY v2 protocol enabled on %d listener(s)", registered);
+        boolean report = quiche && config.getServerList().isEnabled() && config.getAuthentication().isPubliclyAccessible("basic");
+        if (registered > 0) {
+            getLogger().at(Level.INFO).log("ONEQUERY v2 protocol enabled on %d UDP listener(s)", registered);
+            logAccessConfig();
+        } else {
+            listeners.close();
+            listeners = null;
+            if (!report) {
+                getLogger().at(Level.WARNING).log("No OneQuery listener or public reporting enabled. Configure QueryPort for UDP.");
+                stopNetworkModule();
+                return;
+            }
+        }
 
-        logAccessConfig();
-
-        if (config.getServerList().isEnabled()) {
-            ServerListRegistration.register(getLogger(), config.getServerList(), this::saveConfig);
+        if (report || (!quiche && config.getServerList().isEnabled())) {
+            registration = ServerListRegistration.start(getLogger(), config.getServerList(), this::saveConfig, report, networkModule);
         }
     }
 
     @Override
-    protected void shutdown() {
+    protected synchronized void shutdown() {
+        stopped = true;
+        if (pendingBind != null) {
+            pendingBind.cancel(false);
+            pendingBind = null;
+        }
+        if (registration != null) {
+            registration.close();
+            registration = null;
+        }
+        if (listeners != null) {
+            listeners.close();
+            listeners = null;
+        }
         stopNetworkModule();
-
-        if (queryHandler == null) {
-            return;
-        }
-
-        int removed = 0;
-        for (ServerListener listener : ServerManager.get().getListeners()) {
-            Channel channel = getListenerChannel(listener);
-            if (channel == null) {
-                continue;
-            }
-
-            try {
-                ChannelPipeline pipeline = channel.pipeline();
-                if (pipeline.get(HANDLER_NAME) != null) {
-                    pipeline.remove(HANDLER_NAME);
-                    removed++;
-                }
-            } catch (Exception e) {
-                getLogger().at(Level.FINE).log("Handler already removed from %s", channel.localAddress());
-            }
-        }
-
-        getLogger().at(Level.INFO).log("Query protocol disabled, removed from %d listener(s)", removed);
-        this.queryHandler = null;
-    }
-
-    @Nullable
-    private Channel getListenerChannel(@Nonnull ServerListener listener) {
-        if (listener instanceof NettyUtil.NettyChannelServerListener nettyListener) {
-            return nettyListener.channel();
-        }
-        return null;
     }
 
     private void migrateConfigIfNeeded() {

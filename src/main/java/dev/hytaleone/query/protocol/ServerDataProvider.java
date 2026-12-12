@@ -91,6 +91,11 @@ public final class ServerDataProvider {
             }
         } catch (SocketException ignored) {
         }
+        for (var listener : ServerManager.get().getListeners()) {
+            if (listener.localAddress() instanceof InetSocketAddress local) {
+                return local.getPort();
+            }
+        }
         return DEFAULT_PORT;
     }
 

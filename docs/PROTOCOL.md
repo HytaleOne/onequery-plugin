@@ -5,7 +5,7 @@ This document describes the OneQuery V2 binary protocol for querying Hytale serv
 ## Overview
 
 - **Transport**: UDP
-- **Port**: Same as game server (default 5520)
+- **Port**: Game port on Netty. On Quiche use the explicitly configured UDP `QueryPort`. Direct queries are disabled by default on Quiche. The port in a server response is the game port.
 - **Byte Order**: Little-endian
 - **String Encoding**: UTF-8, length-prefixed (2-byte length + bytes)
 - **Max Packet Size**: 1400 bytes (MTU-safe)
